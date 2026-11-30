@@ -1,11 +1,13 @@
 package service;
 
+import dao.MovieDAO;
+import dao.RoomDAO;
+import dao.SeatDAO;
+import dao.ShowtimeDAO;
+import dao.TicketDAO;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import model.Movie;
 import model.Room;
 import model.Seat;
@@ -19,6 +21,12 @@ public class BookingService {
     private static final int HOLD_MINUTES = 10;
     private static final int CANCEL_BEFORE_MINUTES = 120;
 
+    private final TicketDAO ticketDAO = new TicketDAO();
+    private final SeatDAO seatDAO = new SeatDAO();
+    private final ShowtimeDAO showtimeDAO = new ShowtimeDAO();
+    private final MovieDAO movieDAO = new MovieDAO();
+    private final RoomDAO roomDAO = new RoomDAO();
+
     // Lấy sơ đồ ghế theo suất chiếu
     public List<Seat> getSeatMap(int showtimeId) throws AppException {
 
@@ -28,35 +36,10 @@ public class BookingService {
         Movie movie = movieOrThrow(st.getMovieId());
 
         if (!room.isActive() || !movie.isActive() || !st.isActive()) {
-            throw new AppException(
-                    "Suất chiếu không còn khả dụng.");
+            throw new AppException("Suất chiếu không còn khả dụng.");
         }
 
-        Set<Integer> booked = bookedSeatIds(showtimeId);
-
-        List<Seat> result = new ArrayList<>();
-
-        for (Seat s : SampleData.SEATS) {
-
-            if (s.getRoomId() != st.getRoomId()) {
-                continue;
-            }
-
-            String status = booked.contains(s.getSeatId())
-                    ? "BOOKED"
-                    : "FREE";
-
-            result.add(new Seat(
-                    s.getSeatId(),
-                    s.getRoomId(),
-                    s.getSeatNumber(),
-                    s.getSeatType(),
-                    s.getSurcharge(),
-                    status
-            ));
-        }
-
-        return result;
+        return seatDAO.findByShowtime(showtimeId);
     }
 
     // Giữ ghế và tạo vé chờ thanh toán
@@ -76,75 +59,56 @@ public class BookingService {
                 || st.getStartTime() == null
                 || !st.getStartTime().isAfter(LocalDateTime.now())) {
 
-            throw new AppException(
-                    "Suất chiếu này không còn nhận đặt vé.");
+            throw new AppException("Suất chiếu này không còn nhận đặt vé.");
         }
 
         if (seatIds == null || seatIds.isEmpty()) {
-            throw new AppException(
-                    "Vui lòng chọn ít nhất một ghế.");
+            throw new AppException("Vui lòng chọn ít nhất một ghế.");
         }
 
-        Set<Integer> uniqueSeatIds = new HashSet<>(seatIds);
-
-        if (uniqueSeatIds.size() != seatIds.size()) {
-            throw new AppException(
-                    "Bạn không thể chọn trùng ghế.");
+        if (seatIds.stream().distinct().count() != seatIds.size()) {
+            throw new AppException("Bạn không thể chọn trùng ghế.");
         }
 
-        Set<Integer> booked = bookedSeatIds(showtimeId);
-
-        List<String> names = new ArrayList<>();
-        double total = 0;
+        List<Seat> seats = seatDAO.findByShowtime(showtimeId);
 
         for (int seatId : seatIds) {
 
-            Seat seat = seatOrThrow(seatId, st.getRoomId());
+            Seat seat = null;
 
-            if (booked.contains(seatId)) {
+            for (Seat s : seats) {
+                if (s.getSeatId() == seatId) {
+                    seat = s;
+                    break;
+                }
+            }
+
+            if (seat == null) {
+                throw new AppException(
+                        "Ghế không thuộc phòng của suất chiếu này.");
+            }
+
+            if ("BOOKED".equalsIgnoreCase(seat.getStatus())) {
                 throw new AppException(
                         "Ghế " + seat.getSeatNumber()
                         + " đã được giữ hoặc đặt. Vui lòng chọn lại.");
             }
 
-            if (!"ACTIVE".equalsIgnoreCase(seat.getStatus())
-                    && !"FREE".equalsIgnoreCase(seat.getStatus())) {
+            if (!"FREE".equalsIgnoreCase(seat.getStatus())
+                    && !"ACTIVE".equalsIgnoreCase(seat.getStatus())) {
 
                 throw new AppException(
                         "Ghế " + seat.getSeatNumber()
                         + " không thể đặt.");
             }
-
-            names.add(seat.getSeatNumber());
-
-            total += st.getBasePrice() + seat.getSurcharge();
         }
 
-        int id = SampleData.nextId();
-        LocalDateTime now = LocalDateTime.now();
-
-        Ticket t = new Ticket();
-
-        t.setTicketId(id);
-        t.setTicketCode(String.format("MBK-%06d", id));
-        t.setUserId(userId);
-        t.setShowtimeId(showtimeId);
-        t.setMovieTitle(st.getMovieTitle());
-        t.setRoomName(st.getRoomName());
-        t.setStartTime(st.getStartTime());
-        t.setSeatIds(List.copyOf(seatIds));
-        t.setSeatNumbers(String.join(", ", names));
-        t.setTotalAmount(total);
-        t.setStatus("PENDING");
-        t.setExpiresAt(now.plusMinutes(HOLD_MINUTES));
-        t.setCreatedAt(now);
-        t.setPaidAt(null);
-        t.setPaymentMethod(null);
-        t.setCancellable(false);
-
-        SampleData.TICKETS.add(t);
-
-        return t;
+        return ticketDAO.holdSeats(
+                userId,
+                showtimeId,
+                seatIds,
+                HOLD_MINUTES
+        );
     }
 
     // Lấy danh sách vé của người dùng
@@ -153,13 +117,10 @@ public class BookingService {
         expireStale();
 
         LocalDateTime now = LocalDateTime.now();
-        List<Ticket> result = new ArrayList<>();
 
-        for (Ticket t : SampleData.TICKETS) {
+        List<Ticket> result = ticketDAO.findByUser(userId);
 
-            if (t.getUserId() != userId) {
-                continue;
-            }
+        for (Ticket t : result) {
 
             t.setCancellable(
                     "CONFIRMED".equals(t.getStatus())
@@ -168,8 +129,6 @@ public class BookingService {
                     .minusMinutes(CANCEL_BEFORE_MINUTES)
                     .isAfter(now)
             );
-
-            result.add(t);
         }
 
         result.sort(
@@ -197,9 +156,6 @@ public class BookingService {
         if (t.getExpiresAt() == null
                 || !t.getExpiresAt().isAfter(LocalDateTime.now())) {
 
-            t.setStatus("EXPIRED");
-            t.setCancellable(false);
-
             throw new AppException(
                     "Đã hết thời gian giữ ghế. Vui lòng đặt lại.");
         }
@@ -212,19 +168,7 @@ public class BookingService {
                     "Phương thức thanh toán không hợp lệ.");
         }
 
-        LocalDateTime paidTime = LocalDateTime.now();
-
-        t.setStatus("CONFIRMED");
-        t.setExpiresAt(null);
-        t.setPaidAt(paidTime);
-        t.setPaymentMethod(method.toUpperCase());
-
-        t.setCancellable(
-                t.getStartTime() != null
-                && t.getStartTime()
-                .minusMinutes(CANCEL_BEFORE_MINUTES)
-                .isAfter(paidTime)
-        );
+        ticketDAO.confirmPayment(ticketId, method.toUpperCase());
     }
 
     // Hủy vé đã thanh toán
@@ -252,120 +196,63 @@ public class BookingService {
                     + (CANCEL_BEFORE_MINUTES / 60) + " giờ.");
         }
 
-        t.setStatus("CANCELLED");
-        t.setCancellable(false);
+        ticketDAO.cancel(
+                ticketId,
+                userId,
+                CANCEL_BEFORE_MINUTES
+        );
     }
 
     // Chuyển vé PENDING quá thời hạn sang EXPIRED
-    private static void expireStale() {
-
-        LocalDateTime now = LocalDateTime.now();
-
-        for (Ticket t : SampleData.TICKETS) {
-
-            if ("PENDING".equals(t.getStatus())
-                    && t.getExpiresAt() != null
-                    && !t.getExpiresAt().isAfter(now)) {
-
-                t.setStatus("EXPIRED");
-                t.setCancellable(false);
-            }
-        }
-    }
-
-    // Lấy danh sách ghế đang được giữ hoặc đã bán
-    private static Set<Integer> bookedSeatIds(int showtimeId) {
-
-        expireStale();
-
-        Set<Integer> ids = new HashSet<>();
-
-        for (Ticket t : SampleData.TICKETS) {
-
-            if (t.getShowtimeId() != showtimeId) {
-                continue;
-            }
-
-            if ("PENDING".equals(t.getStatus())
-                    || "CONFIRMED".equals(t.getStatus())) {
-
-                ids.addAll(t.getSeatIds());
-            }
-        }
-
-        return ids;
+    private void expireStale() {
+        ticketDAO.expirePending();
     }
 
     // Tìm suất chiếu
-    private static Showtime showtimeOrThrow(int id) throws AppException {
+    private Showtime showtimeOrThrow(int id) throws AppException {
 
-        for (Showtime s : SampleData.SHOWTIMES) {
+        Showtime s = showtimeDAO.findById(id);
 
-            if (s.getShowtimeId() == id) {
-                return s;
-            }
+        if (s == null) {
+            throw new AppException("Không tìm thấy suất chiếu.");
         }
 
-        throw new AppException(
-                "Không tìm thấy suất chiếu.");
+        return s;
     }
 
     // Tìm phim
-    private static Movie movieOrThrow(int id) throws AppException {
+    private Movie movieOrThrow(int id) throws AppException {
 
-        for (Movie m : SampleData.MOVIES) {
+        Movie m = movieDAO.findById(id);
 
-            if (m.getMovieId() == id) {
-                return m;
-            }
+        if (m == null) {
+            throw new AppException("Không tìm thấy phim.");
         }
 
-        throw new AppException(
-                "Không tìm thấy phim.");
+        return m;
     }
 
     // Tìm phòng
-    private static Room roomOrThrow(int id) throws AppException {
+    private Room roomOrThrow(int id) throws AppException {
 
-        for (Room r : SampleData.ROOMS) {
+        Room r = roomDAO.findById(id);
 
-            if (r.getRoomId() == id) {
-                return r;
-            }
+        if (r == null) {
+            throw new AppException("Không tìm thấy phòng chiếu.");
         }
 
-        throw new AppException(
-                "Không tìm thấy phòng chiếu.");
+        return r;
     }
 
     // Tìm vé
-    private static Ticket ticketOrThrow(int id) throws AppException {
+    private Ticket ticketOrThrow(int id) throws AppException {
 
-        for (Ticket t : SampleData.TICKETS) {
+        Ticket t = ticketDAO.findById(id);
 
-            if (t.getTicketId() == id) {
-                return t;
-            }
+        if (t == null) {
+            throw new AppException("Không tìm thấy vé.");
         }
 
-        throw new AppException(
-                "Không tìm thấy vé.");
-    }
-
-    // Tìm ghế thuộc phòng của suất chiếu
-    private static Seat seatOrThrow(int seatId, int roomId)
-            throws AppException {
-
-        for (Seat s : SampleData.SEATS) {
-
-            if (s.getSeatId() == seatId
-                    && s.getRoomId() == roomId) {
-
-                return s;
-            }
-        }
-
-        throw new AppException(
-                "Ghế không thuộc phòng của suất chiếu này.");
+        return t;
     }
 }

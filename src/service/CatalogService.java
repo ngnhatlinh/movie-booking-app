@@ -1,11 +1,14 @@
 package service;
 
+import dao.DatabaseException;
+import dao.MovieDAO;
+import dao.RoomDAO;
+import dao.SeatDAO;
+import dao.ShowtimeDAO;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import model.Movie;
 import model.Room;
 import model.Seat;
@@ -17,33 +20,16 @@ public class CatalogService {
 
     private static final int CLEANUP_MINUTES = 15;
 
+    private final MovieDAO movieDAO = new MovieDAO();
+    private final RoomDAO roomDAO = new RoomDAO();
+    private final SeatDAO seatDAO = new SeatDAO();
+    private final ShowtimeDAO showtimeDAO = new ShowtimeDAO();
+
     // Tìm kiếm phim
     public List<Movie> searchMovies(String keyword, boolean includeHidden)
             throws AppException {
 
-        String k = keyword == null
-                ? ""
-                : keyword.trim().toLowerCase(Locale.ROOT);
-
-        List<Movie> result = new ArrayList<>();
-
-        for (Movie m : SampleData.MOVIES) {
-            if (!includeHidden && !m.isActive()) {
-                continue;
-            }
-
-            if (k.isEmpty()
-                    || contains(m.getTitle(), k)
-                    || contains(m.getGenre(), k)) {
-                result.add(m);
-            }
-        }
-
-        return result;
-    }
-
-    private static boolean contains(String text, String k) {
-        return text != null && text.toLowerCase(Locale.ROOT).contains(k);
+        return movieDAO.search(keyword, includeHidden);
     }
 
     // Thêm hoặc cập nhật phim
@@ -65,24 +51,38 @@ public class CatalogService {
         movie.setTitle(movie.getTitle().trim());
 
         if (movie.getMovieId() == 0) {
-            movie.setMovieId(SampleData.nextId());
-            SampleData.MOVIES.add(movie);
-            return;
+            movieDAO.insert(movie);
+        } else {
+            movieDAO.update(movie);
         }
-
-        Movie existing = SampleData.findMovie(movie.getMovieId());
-
-        existing.setTitle(movie.getTitle());
-        existing.setGenre(movie.getGenre());
-        existing.setDuration(movie.getDuration());
-        existing.setDirector(movie.getDirector());
-        existing.setPosterPath(movie.getPosterPath());
-        existing.setDescription(movie.getDescription());
     }
 
     // Ẩn phim
     public void hideMovie(int movieId) throws AppException {
-        SampleData.findMovie(movieId).setActive(false);
+
+        if (movieDAO.findById(movieId) == null) {
+            throw new AppException("Không tìm thấy phim.");
+        }
+
+        movieDAO.setActive(movieId, false);
+    }
+
+    // Xóa phim
+    public void deleteMovie(int movieId) throws AppException {
+
+        if (movieDAO.findById(movieId) == null) {
+            throw new AppException("Không tìm thấy phim.");
+        }
+
+        try {
+            if (!movieDAO.delete(movieId)) {
+                throw new AppException("Không thể xóa phim.");
+            }
+        } catch (DatabaseException ex) {
+            throw new AppException(
+                    "Không thể xóa phim này vì phim đang liên quan "
+                    + "đến lịch chiếu hoặc dữ liệu vé.");
+        }
     }
 
     // Lấy suất chiếu của phim theo ngày
@@ -93,19 +93,16 @@ public class CatalogService {
             throw new AppException("Vui lòng chọn ngày xem phim.");
         }
 
+        List<Showtime> result =
+                showtimeDAO.findForMovieOnDate(movieId, date);
+
         LocalDateTime now = LocalDateTime.now();
-        List<Showtime> result = new ArrayList<>();
 
-        for (Showtime s : SampleData.SHOWTIMES) {
-            if (s.isActive()
-                    && s.getMovieId() == movieId
-                    && s.getStartTime() != null
-                    && s.getStartTime().toLocalDate().equals(date)
-                    && s.getStartTime().isAfter(now)) {
-
-                result.add(s);
-            }
-        }
+        result.removeIf(s ->
+                !s.isActive()
+                || s.getStartTime() == null
+                || !s.getStartTime().isAfter(now)
+        );
 
         result.sort(Comparator.comparing(Showtime::getStartTime));
 
@@ -115,15 +112,7 @@ public class CatalogService {
     // Lấy danh sách phòng
     public List<Room> getRooms(boolean includeHidden) throws AppException {
 
-        List<Room> result = new ArrayList<>();
-
-        for (Room r : SampleData.ROOMS) {
-            if (includeHidden || r.isActive()) {
-                result.add(r);
-            }
-        }
-
-        return result;
+        return roomDAO.findAll(includeHidden);
     }
 
     // Thêm hoặc cập nhật phòng
@@ -141,7 +130,8 @@ public class CatalogService {
             throw new AppException("Tên phòng không được để trống.");
         }
 
-        for (Room r : SampleData.ROOMS) {
+        for (Room r : roomDAO.findAll(true)) {
+
             if (r.getRoomName() != null
                     && r.getRoomName().equalsIgnoreCase(name)
                     && r.getRoomId() != room.getRoomId()) {
@@ -150,56 +140,46 @@ public class CatalogService {
             }
         }
 
-        if (room.getRoomId() == 0) {
+        room.setRoomName(name);
 
-            int id = SampleData.nextId();
+        roomDAO.save(room);
+    }
 
-            Room r = new Room();
-            r.setRoomId(id);
-            r.setRoomName(name);
-            r.setActive(true);
+    // Xóa phòng chiếu
+    public void deleteRoom(int roomId) throws AppException {
 
-            SampleData.ROOMS.add(r);
-            SampleData.createSeats(id);
-
-            r.setSeatCount(SampleData.countSeats(id));
-
-            return;
+        if (roomDAO.findById(roomId) == null) {
+            throw new AppException("Không tìm thấy phòng chiếu.");
         }
 
-        Room existing = SampleData.findRoom(room.getRoomId());
-        existing.setRoomName(name);
+        try {
+            if (!roomDAO.delete(roomId)) {
+                throw new AppException("Không thể xóa phòng chiếu.");
+            }
+        } catch (DatabaseException ex) {
+            throw new AppException(
+                    "Không thể xóa phòng này vì đang liên quan "
+                    + "đến suất chiếu hoặc dữ liệu vé.");
+        }
     }
 
     // Bật hoặc tắt phòng
     public void setRoomActive(int roomId, boolean active)
             throws AppException {
 
-        SampleData.findRoom(roomId).setActive(active);
+        if (roomDAO.findById(roomId) == null) {
+            throw new AppException("Không tìm thấy phòng chiếu.");
+        }
+
+        roomDAO.setActive(roomId, active);
     }
 
     // Lấy danh sách ghế của phòng
     public List<Seat> getRoomSeats(int roomId) throws AppException {
 
-        boolean active = SampleData.findRoom(roomId).isActive();
+        roomOrThrow(roomId);
 
-        List<Seat> result = new ArrayList<>();
-
-        for (Seat s : SampleData.SEATS) {
-            if (s.getRoomId() == roomId) {
-
-                result.add(new Seat(
-                        s.getSeatId(),
-                        s.getRoomId(),
-                        s.getSeatNumber(),
-                        s.getSeatType(),
-                        s.getSurcharge(),
-                        active ? "FREE" : "INACTIVE"
-                ));
-            }
-        }
-
-        return result;
+        return seatDAO.findByRoom(roomId);
     }
 
     // Tìm kiếm suất chiếu theo khoảng ngày, phim và phòng
@@ -212,35 +192,17 @@ public class CatalogService {
         }
 
         if (from.isAfter(to)) {
-            throw new AppException("Ngày bắt đầu không được sau ngày kết thúc.");
+            throw new AppException(
+                    "Ngày bắt đầu không được sau ngày kết thúc.");
         }
 
-        List<Showtime> result = new ArrayList<>();
+        List<Showtime> result =
+                showtimeDAO.search(from, to, movieId, roomId);
 
-        for (Showtime s : SampleData.SHOWTIMES) {
-
-            if (s.getStartTime() == null) {
-                continue;
-            }
-
-            LocalDate day = s.getStartTime().toLocalDate();
-
-            if (day.isBefore(from) || day.isAfter(to)) {
-                continue;
-            }
-
-            if (movieId != 0 && s.getMovieId() != movieId) {
-                continue;
-            }
-
-            if (roomId != 0 && s.getRoomId() != roomId) {
-                continue;
-            }
-
-            result.add(s);
-        }
-
-        result.sort(Comparator.comparing(Showtime::getStartTime));
+        result.sort(Comparator.comparing(
+                Showtime::getStartTime,
+                Comparator.nullsLast(Comparator.naturalOrder())
+        ));
 
         return result;
     }
@@ -249,7 +211,8 @@ public class CatalogService {
     public void saveShowtime(Showtime showtime) throws AppException {
 
         if (showtime == null) {
-            throw new AppException("Thông tin suất chiếu không hợp lệ.");
+            throw new AppException(
+                    "Thông tin suất chiếu không hợp lệ.");
         }
 
         if (showtime.getStartTime() == null) {
@@ -275,50 +238,31 @@ public class CatalogService {
             throw new AppException("Giờ chiếu phải ở tương lai.");
         }
 
-        LocalDateTime start = showtime.getStartTime();
-        LocalDateTime end = start.plusMinutes(movie.getDuration());
+        LocalDateTime end =
+                showtime.getStartTime().plusMinutes(movie.getDuration());
 
-        for (Showtime other : SampleData.SHOWTIMES) {
+        showtime.setMovieTitle(movie.getTitle());
+        showtime.setRoomName(room.getRoomName());
+        showtime.setEndTime(end);
 
-            if (!other.isActive()
-                    || other.getStartTime() == null
-                    || other.getEndTime() == null
-                    || other.getRoomId() != room.getRoomId()
-                    || other.getShowtimeId() == showtime.getShowtimeId()) {
+        showtimeDAO.save(showtime, CLEANUP_MINUTES);
+    }
 
-                continue;
-            }
+    // Xóa suất chiếu
+    public void deleteShowtime(int showtimeId) throws AppException {
 
-            boolean overlap =
-                    start.isBefore(other.getEndTime().plusMinutes(CLEANUP_MINUTES))
-                    && end.plusMinutes(CLEANUP_MINUTES).isAfter(other.getStartTime());
-
-            if (overlap) {
-                throw new AppException(
-                        "Phòng " + room.getRoomName()
-                        + " đã có suất chiếu trùng giờ (cần cách nhau "
-                        + CLEANUP_MINUTES
-                        + " phút để dọn phòng)."
-                );
-            }
+        if (showtimeDAO.findById(showtimeId) == null) {
+            throw new AppException("Không tìm thấy suất chiếu.");
         }
 
-        if (showtime.getShowtimeId() == 0) {
-
-            Showtime s = new Showtime();
-            s.setShowtimeId(SampleData.nextId());
-
-            fill(s, showtime, movie, room, end);
-
-            SampleData.SHOWTIMES.add(s);
-
-            showtime.setShowtimeId(s.getShowtimeId());
-
-        } else {
-
-            Showtime s = showtimeOrThrow(showtime.getShowtimeId());
-
-            fill(s, showtime, movie, room, end);
+        try {
+            if (!showtimeDAO.delete(showtimeId)) {
+                throw new AppException("Không thể xóa suất chiếu.");
+            }
+        } catch (DatabaseException ex) {
+            throw new AppException(
+                    "Không thể xóa suất chiếu này vì đã có dữ liệu vé "
+                    + "hoặc dữ liệu liên quan.");
         }
     }
 
@@ -326,59 +270,46 @@ public class CatalogService {
     public void setShowtimeActive(int showtimeId, boolean active)
             throws AppException {
 
-        showtimeOrThrow(showtimeId).setActive(active);
-    }
+        if (showtimeDAO.findById(showtimeId) == null) {
+            throw new AppException("Không tìm thấy suất chiếu.");
+        }
 
-    // Gán thông tin suất chiếu
-    private static void fill(
-            Showtime target, Showtime input,
-            Movie movie, Room room, LocalDateTime end) {
-
-        target.setMovieId(movie.getMovieId());
-        target.setMovieTitle(movie.getTitle());
-
-        target.setRoomId(room.getRoomId());
-        target.setRoomName(room.getRoomName());
-
-        target.setStartTime(input.getStartTime());
-        target.setEndTime(end);
-
-        target.setBasePrice(input.getBasePrice());
+        showtimeDAO.setActive(showtimeId, active);
     }
 
     // Tìm phim
-    private static Movie movieOrThrow(int id) throws AppException {
+    private Movie movieOrThrow(int id) throws AppException {
 
-        for (Movie m : SampleData.MOVIES) {
-            if (m.getMovieId() == id) {
-                return m;
-            }
+        Movie m = movieDAO.findById(id);
+
+        if (m == null) {
+            throw new AppException("Vui lòng chọn phim.");
         }
 
-        throw new AppException("Vui lòng chọn phim.");
+        return m;
     }
 
     // Tìm phòng
-    private static Room roomOrThrow(int id) throws AppException {
+    private Room roomOrThrow(int id) throws AppException {
 
-        for (Room r : SampleData.ROOMS) {
-            if (r.getRoomId() == id) {
-                return r;
-            }
+        Room r = roomDAO.findById(id);
+
+        if (r == null) {
+            throw new AppException("Vui lòng chọn phòng.");
         }
 
-        throw new AppException("Vui lòng chọn phòng.");
+        return r;
     }
 
     // Tìm suất chiếu
-    private static Showtime showtimeOrThrow(int id) throws AppException {
+    private Showtime showtimeOrThrow(int id) throws AppException {
 
-        for (Showtime s : SampleData.SHOWTIMES) {
-            if (s.getShowtimeId() == id) {
-                return s;
-            }
+        Showtime s = showtimeDAO.findById(id);
+
+        if (s == null) {
+            throw new AppException("Không tìm thấy suất chiếu.");
         }
 
-        throw new AppException("Không tìm thấy suất chiếu.");
+        return s;
     }
 }

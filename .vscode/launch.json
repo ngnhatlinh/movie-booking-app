@@ -1,0 +1,15 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "java",
+            "name": "Run Movie Booking",
+            "request": "launch",
+            "mainClass": "Main",
+            "env": {
+                "MOVIE_BOOKING_DB_USER": "sa",
+                "MOVIE_BOOKING_DB_PASSWORD": "123456"
+            }
+        }
+    ]
+}

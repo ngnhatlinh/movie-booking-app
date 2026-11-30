@@ -71,11 +71,13 @@ public class ShowtimesPanel extends JPanel implements Reloadable {
         StyledButton btnAdd = new StyledButton("Thêm suất chiếu", StyledButton.Kind.PRIMARY);
         StyledButton btnEdit = new StyledButton("Sửa", StyledButton.Kind.SECONDARY);
         StyledButton btnHide = new StyledButton("Ẩn suất chiếu", StyledButton.Kind.SECONDARY);
+        StyledButton btnDelete = new StyledButton("Xóa suất chiếu", StyledButton.Kind.SECONDARY);
 
         btnSearch.addActionListener(e -> reload());
         btnAdd.addActionListener(e -> addShowtime());
         btnEdit.addActionListener(e -> editShowtime());
         btnHide.addActionListener(e -> hideShowtime());
+        btnDelete.addActionListener(e -> deleteShowtime());
 
         JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         filters.setOpaque(false);
@@ -92,6 +94,7 @@ public class ShowtimesPanel extends JPanel implements Reloadable {
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
+        actions.add(btnDelete);
         actions.add(btnHide);
         actions.add(btnEdit);
         actions.add(btnAdd);
@@ -354,6 +357,48 @@ public class ShowtimesPanel extends JPanel implements Reloadable {
             reload();
         } catch (AppException ex) {
             error(ex.getMessage());
+        }
+    }
+
+    // Xóa cứng suất chiếu
+    private void deleteShowtime() {
+        Showtime s = selected();
+
+        if (s == null) {
+            warn("Vui lòng chọn một suất chiếu trong bảng.");
+            return;
+        }
+
+        int choice = JOptionPane.showConfirmDialog(
+                this,
+                "Bạn có chắc chắn muốn xóa suất chiếu này?\n\n"
+                        + "Phim: " + s.getMovieTitle() + "\n"
+                        + "Phòng: " + s.getRoomName() + "\n"
+                        + "Bắt đầu: " + Formatter.dateTime(s.getStartTime()) + "\n\n"
+                        + "Suất chiếu sẽ bị xóa hoàn toàn khỏi hệ thống.\n"
+                        + "Nếu suất chiếu đã có dữ liệu vé, hệ thống sẽ không cho xóa.",
+                "Xác nhận xóa suất chiếu",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE);
+
+        if (choice != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        try {
+            catalogService.deleteShowtime(s.getShowtimeId());
+
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Đã xóa suất chiếu.",
+                    "Thông báo",
+                    JOptionPane.INFORMATION_MESSAGE);
+
+            reload();
+
+        } catch (AppException ex) {
+            error(ex.getMessage());
+            reload();
         }
     }
 

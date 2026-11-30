@@ -1,12 +1,11 @@
 package view.admin;
 
-import model.User;
-import service.AuthService;
-import util.AppException;
-import view.customer.MyTicketsPanel;
-import view.theme.AppTheme;
-import view.theme.StyledButton;
-
+import java.awt.BorderLayout;
+import java.awt.Dialog.ModalityType;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
@@ -18,12 +17,12 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.table.DefaultTableModel;
-import java.awt.BorderLayout;
-import java.awt.Dialog.ModalityType;
-import java.awt.Font;
-import java.awt.FlowLayout;
-import java.util.ArrayList;
-import java.util.List;
+import model.User;
+import service.AuthService;
+import util.AppException;
+import view.customer.MyTicketsPanel;
+import view.theme.AppTheme;
+import view.theme.StyledButton;
 
 /** Danh sách khách hàng: tìm kiếm, xem vé đã đặt, khóa hoặc mở tài khoản. */
 public class UsersPanel extends JPanel implements Reloadable {
@@ -79,21 +78,20 @@ public class UsersPanel extends JPanel implements Reloadable {
     }
 
     @Override
-    public void reload() {
-        try {
-            users = authService.searchUsers(txtSearch.getText());
-            model.setRowCount(0);
-            for (User u : users) {
-                model.addRow(new Object[]{
-                        u.getUserId(), u.getUsername(), u.getFullName(),
-                        u.getPhone() == null ? "" : u.getPhone(),
-                        u.isActive() ? "Đang hoạt động" : "Đã khóa"
-                });
-            }
-        } catch (AppException ex) {
-            error(ex.getMessage());
-        }
+public void reload() {
+    users = authService.searchUsers(txtSearch.getText());
+    model.setRowCount(0);
+
+    for (User u : users) {
+        model.addRow(new Object[]{
+                u.getUserId(),
+                u.getUsername(),
+                u.getFullName(),
+                u.getPhone() == null ? "" : u.getPhone(),
+                u.isActive() ? "Đang hoạt động" : "Đã khóa"
+        });
     }
+}
 
     private User selected() {
         int row = table.getSelectedRow();

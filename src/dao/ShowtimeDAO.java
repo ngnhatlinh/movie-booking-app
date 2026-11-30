@@ -116,7 +116,81 @@ public class ShowtimeDAO {
         } catch (SQLException ex) { throw new DatabaseException("cập nhật trạng thái suất chiếu", ex); }
     }
 
-    public boolean delete(int showtimeId) { return setActive(showtimeId, false); }
+    // Xóa suất chiếu
+public boolean delete(int showtimeId) {
+    try (Connection c = DBConnection.getConnection()) {
+        c.setAutoCommit(false);
+
+        try {
+            // Kiểm tra suất chiếu có tồn tại không
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT ShowtimeID FROM dbo.Showtimes WHERE ShowtimeID=?")) {
+                p.setInt(1, showtimeId);
+
+                try (ResultSet rs = p.executeQuery()) {
+                    if (!rs.next()) {
+                        c.rollback();
+                        return false;
+                    }
+                }
+            }
+
+            // Kiểm tra vé liên quan
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT TOP 1 TicketID FROM dbo.Tickets WHERE ShowtimeID=?")) {
+                p.setInt(1, showtimeId);
+
+                try (ResultSet rs = p.executeQuery()) {
+                    if (rs.next()) {
+                        c.rollback();
+                        throw new DatabaseException(
+                                "Không thể xóa suất chiếu vì đã có dữ liệu vé.");
+                    }
+                }
+            }
+
+            // Kiểm tra chi tiết vé liên quan
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT TOP 1 DetailID FROM dbo.TicketDetails WHERE ShowtimeID=?")) {
+                p.setInt(1, showtimeId);
+
+                try (ResultSet rs = p.executeQuery()) {
+                    if (rs.next()) {
+                        c.rollback();
+                        throw new DatabaseException(
+                                "Không thể xóa suất chiếu vì đã có chi tiết vé liên quan.");
+                    }
+                }
+            }
+
+            // Xóa suất chiếu
+            try (PreparedStatement p = c.prepareStatement(
+                    "DELETE FROM dbo.Showtimes WHERE ShowtimeID=?")) {
+                p.setInt(1, showtimeId);
+
+                if (p.executeUpdate() != 1) {
+                    c.rollback();
+                    return false;
+                }
+            }
+
+            c.commit();
+            return true;
+
+        } catch (Exception ex) {
+            c.rollback();
+
+            if (ex instanceof DatabaseException) {
+                throw (DatabaseException) ex;
+            }
+
+            throw ex;
+        }
+
+    } catch (SQLException ex) {
+        throw new DatabaseException("xóa suất chiếu", ex);
+    }
+}
 
     private List<Showtime> queryList(String sql, Binder binder) {
         try (Connection c = DBConnection.getConnection(); PreparedStatement p = c.prepareStatement(sql)) {

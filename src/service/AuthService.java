@@ -1,37 +1,37 @@
 package service;
 
-import java.util.ArrayList;
+import dao.UserDAO;
+import dao.UserDAO.LoginResult;
+import dao.UserDAO.LoginStatus;
 import java.util.List;
-import java.util.Locale;
 import model.User;
 import util.AppException;
+import util.PasswordUtil;
 
 /** Xử lý các chức năng tài khoản người dùng. */
 public class AuthService {
 
+    private final UserDAO userDAO = new UserDAO();
+
     // Đăng nhập
     public User login(String username, String password) throws AppException {
+
         if (username == null || username.trim().isEmpty()
                 || password == null || password.isEmpty()) {
-            return null;
+            throw new AppException("Vui lòng nhập tài khoản và mật khẩu.");
         }
 
-        username = username.trim();
+        LoginResult result = userDAO.authenticate(username.trim(), password);
 
-        for (User u : SampleData.USERS) {
-            if (u.getUsername().equalsIgnoreCase(username)
-                    && u.getPassword().equals(password)) {
-
-                if (!u.isActive()) {
-                    throw new AppException(
-                            "Tài khoản đang bị khóa. Vui lòng liên hệ quản trị viên.");
-                }
-
-                return u;
-            }
+        if (result.getStatus() == LoginStatus.INVALID_CREDENTIALS) {
+            throw new AppException("Tên đăng nhập hoặc mật khẩu không đúng.");
         }
 
-        return null;
+        if (result.getStatus() == LoginStatus.INACTIVE) {
+            throw new AppException("Tài khoản đã bị khóa.");
+        }
+
+        return result.getUser();
     }
 
     // Đăng ký tài khoản
@@ -62,21 +62,21 @@ public class AuthService {
             throw new AppException("Số điện thoại phải gồm 10 chữ số.");
         }
 
-        for (User u : SampleData.USERS) {
-            if (u.getUsername().equalsIgnoreCase(username)) {
-                throw new AppException(
-                        "Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.");
-            }
+        if (userDAO.findByUsername(username) != null) {
+            throw new AppException(
+                    "Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.");
         }
 
-        SampleData.USERS.add(new User(
-                SampleData.nextId(),
-                username,
-                password,
-                fullName.trim(),
-                phone,
-                "CUSTOMER"
-        ));
+        User user = new User();
+        user.setUsername(username);
+        user.setFullName(fullName.trim());
+        user.setPhone(phone);
+        user.setRole("CUSTOMER");
+        user.setActive(true);
+
+        String passwordHash = PasswordUtil.hash(password);
+
+        userDAO.insert(user, passwordHash);
     }
 
     // Cập nhật thông tin cá nhân
@@ -94,12 +94,16 @@ public class AuthService {
             throw new AppException("Số điện thoại phải gồm 10 chữ số.");
         }
 
-        User u = findUser(userId);
+        User user = findUser(userId);
 
-        u.setFullName(fullName);
-        u.setPhone(phone);
+        if (!userDAO.updateProfile(userId, fullName, phone)) {
+            throw new AppException("Cập nhật thông tin thất bại.");
+        }
 
-        return u;
+        user.setFullName(fullName);
+        user.setPhone(phone);
+
+        return user;
     }
 
     // Đổi mật khẩu
@@ -107,10 +111,8 @@ public class AuthService {
                               String newPassword, String confirmPassword)
             throws AppException {
 
-        User u = findUser(userId);
-
-        if (oldPassword == null || !u.getPassword().equals(oldPassword)) {
-            throw new AppException("Mật khẩu hiện tại không đúng.");
+        if (oldPassword == null || oldPassword.isEmpty()) {
+            throw new AppException("Vui lòng nhập mật khẩu hiện tại.");
         }
 
         if (newPassword == null || newPassword.length() < 6) {
@@ -125,63 +127,41 @@ public class AuthService {
             throw new AppException("Mật khẩu mới phải khác mật khẩu hiện tại.");
         }
 
-        u.setPassword(newPassword);
+        String newPasswordHash = PasswordUtil.hash(newPassword);
+
+        if (!userDAO.changePassword(userId, oldPassword, newPasswordHash)) {
+            throw new AppException("Mật khẩu hiện tại không đúng.");
+        }
     }
 
     // Tìm kiếm người dùng (không hiển thị tài khoản Admin)
-    public List<User> searchUsers(String keyword) throws AppException {
-    String k = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
-    List<User> result = new ArrayList<>();
-
-    for (User u : SampleData.USERS) {
-        if (u.isAdmin()) {
-            continue;
-        }
-
-        // Nếu nhập số thì tìm chính xác theo ID
-        if (!k.isEmpty() && k.matches("\\d+")) {
-            try {
-                int id = Integer.parseInt(k);
-                if (u.getUserId() == id) {
-                    result.add(u);
-                }
-            } catch (NumberFormatException e) {
-                // Bỏ qua nếu số quá lớn
-            }
-        } else {
-            // Nếu nhập chữ thì tìm theo tên hoặc tài khoản
-            if (k.isEmpty()
-                    || u.getUsername().toLowerCase(Locale.ROOT).contains(k)
-                    || u.getFullName().toLowerCase(Locale.ROOT).contains(k)) {
-                result.add(u);
-            }
-        }
+    public List<User> searchUsers(String keyword) {
+        return userDAO.search(keyword);
     }
-
-    return result;
-}
 
     // Khóa hoặc mở khóa tài khoản
     public void setUserActive(int userId, boolean active) throws AppException {
 
-        User u = findUser(userId);
+        User user = findUser(userId);
 
-        if (u.isAdmin()) {
+        if (user.isAdmin()) {
             throw new AppException("Không thể khóa tài khoản quản trị viên.");
         }
 
-        u.setActive(active);
+        if (!userDAO.setActive(userId, active)) {
+            throw new AppException("Không thể cập nhật trạng thái tài khoản.");
+        }
     }
 
     // Tìm tài khoản theo ID
-    private static User findUser(int userId) throws AppException {
+    private User findUser(int userId) throws AppException {
 
-        for (User u : SampleData.USERS) {
-            if (u.getUserId() == userId) {
-                return u;
-            }
+        User user = userDAO.findById(userId);
+
+        if (user == null) {
+            throw new AppException("Không tìm thấy tài khoản.");
         }
 
-        throw new AppException("Không tìm thấy tài khoản.");
+        return user;
     }
 }

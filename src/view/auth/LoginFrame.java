@@ -1,23 +1,5 @@
 package view.auth;
 
-import model.User;
-import service.AuthService;
-import util.AppException;
-import view.admin.AdminFrame;
-import view.customer.MainFrame;
-import view.theme.AppTheme;
-import view.theme.StyledButton;
-
-import javax.swing.Box;
-import javax.swing.BorderFactory;
-import javax.swing.BoxLayout;
-import javax.swing.JComponent;
-import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
-import javax.swing.JPasswordField;
-import javax.swing.JTextField;
-import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -25,6 +7,22 @@ import java.awt.FlowLayout;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.util.Arrays;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JPasswordField;
+import javax.swing.JTextField;
+import model.User;
+import service.AuthService;
+import util.AppException;
+import view.admin.AdminFrame;
+import view.customer.MainFrame;
+import view.theme.AppTheme;
+import view.theme.StyledButton;
 
 /** Màn hình đăng nhập. Admin vào AdminFrame, khách hàng vào MainFrame. */
 public class LoginFrame extends JFrame {
@@ -123,6 +121,7 @@ public class LoginFrame extends JFrame {
     }
 
     private void handleLogin() {
+        System.out.println("BUTTON LOGIN CLICKED");
         String username = txtUsername.getText().trim();
         char[] chars = txtPassword.getPassword();
         String password = new String(chars);
